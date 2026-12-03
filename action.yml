@@ -66,17 +66,6 @@ runs:
         MACHINE: ${{ steps.plan.outputs.machine-type }}
         PREFIX: ${{ steps.plan.outputs.prefix }}
       run: |
-        # The expression editor needs ncurses's headers and library, which
-        # Ubuntu's images lack.
-        if [ "$(uname -s)" = Linux ] && ! printf '#include <curses.h>\n#include <term.h>\nint main(void) { return setupterm(0, 1, 0); }\n' | cc -x c - -lncurses -o /dev/null 2>/dev/null; then
-          if ! command -v apt-get > /dev/null; then
-            echo "::error::Building Chez Scheme needs ncurses's development files"
-            exit 1
-          fi
-          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
-          $sudo apt-get update -q
-          $sudo apt-get install -y -q libncurses-dev
-        fi
         cd "$RUNNER_TEMP"
         tarball=csv$VERSION.tar.gz
         curl -fsSL -o "$tarball" "https://github.com/cisco/ChezScheme/releases/download/v$VERSION/$tarball"
