@@ -1,0 +1,103 @@
+name: Setup Chez Scheme
+description: Install threaded Chez Scheme and add it to the PATH.
+author: jaybonthius
+branding:
+  icon: terminal
+  color: blue
+inputs:
+  version:
+    description: The Chez Scheme version to install (10.3.0, 10.4.0 or 10.4.1).
+    default: 10.4.1
+outputs:
+  prefix:
+    description: The folder Chez Scheme is installed in; scheme is in its bin folder.
+    value: ${{ steps.plan.outputs.prefix }}
+  machine-type:
+    description: Chez Scheme's machine type, such as ta6le or tarm64osx.
+    value: ${{ steps.plan.outputs.machine-type }}
+  cache-hit:
+    description: Whether Chez Scheme came from the cache rather than a build.
+    value: ${{ steps.restore.outputs.cache-hit == 'true' }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        TOOL_CACHE: ${{ runner.tool_cache }}
+      run: |
+        case $VERSION in
+          10.4.1) sha256=2e74952db7bc177f0c3602e2217a341ba677d733eec4cd7726418c3a4e1ef308 ;;
+          10.4.0) sha256=54d0d19e4cd51878f88fb4b7ddb44079be6ca12bcf14163f8ea53cbcb4633385 ;;
+          10.3.0) sha256=d237d9874c6e8b0ccf7758daa8286a6e825528b13ce3b2bca56eb1f73cddbc2c ;;
+          *) echo "::error::No checksum is known for Chez Scheme $VERSION; versions: 10.3.0, 10.4.0, 10.4.1"; exit 1 ;;
+        esac
+        case $(uname -s)-$(uname -m) in
+          Linux-x86_64) machine=ta6le ;;
+          Linux-aarch64) machine=tarm64le ;;
+          Darwin-x86_64) machine=ta6osx ;;
+          Darwin-arm64) machine=tarm64osx ;;
+          *) echo "::error::No Chez Scheme machine type for $(uname -s) on $(uname -m)"; exit 1 ;;
+        esac
+        # The build links against the system's own libraries, so it is
+        # kept per system release.
+        if [ "$(uname -s)" = Darwin ]; then
+          system=macos-$(sw_vers -productVersion | cut -d. -f1)
+        else
+          system=$(. /etc/os-release && echo "$ID-$VERSION_ID")
+        fi
+        {
+          echo "sha256=$sha256"
+          echo "machine-type=$machine"
+          echo "prefix=$TOOL_CACHE/chez-scheme/$VERSION/$machine"
+          echo "key=setup-chez-scheme-$VERSION-$machine-$system"
+        } >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.plan.outputs.prefix }}
+        key: ${{ steps.plan.outputs.key }}
+    - if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        SHA256: ${{ steps.plan.outputs.sha256 }}
+        MACHINE: ${{ steps.plan.outputs.machine-type }}
+        PREFIX: ${{ steps.plan.outputs.prefix }}
+      run: |
+        # The expression editor needs ncurses's headers and library, which
+        # Ubuntu's images lack.
+        if [ "$(uname -s)" = Linux ] && ! printf '#include <curses.h>\n#include <term.h>\nint main(void) { return setupterm(0, 1, 0); }\n' | cc -x c - -lncurses -o /dev/null 2>/dev/null; then
+          if ! command -v apt-get > /dev/null; then
+            echo "::error::Building Chez Scheme needs ncurses's development files"
+            exit 1
+          fi
+          sudo=$([ "$(id -u)" = 0 ] || echo sudo)
+          $sudo apt-get update -q
+          $sudo apt-get install -y -q libncurses-dev
+        fi
+        cd "$RUNNER_TEMP"
+        tarball=csv$VERSION.tar.gz
+        curl -fsSL -o "$tarball" "https://github.com/cisco/ChezScheme/releases/download/v$VERSION/$tarball"
+        if command -v sha256sum > /dev/null; then
+          echo "$SHA256  $tarball" | sha256sum -c -
+        else
+          echo "$SHA256  $tarball" | shasum -a 256 -c -
+        fi
+        tar xzf "$tarball"
+        cd "csv$VERSION"
+        ./configure --threads --machine="$MACHINE" --installprefix="$PREFIX" --disable-x11
+        ZUO_JOBS=$(getconf _NPROCESSORS_ONLN) make
+        make install
+    # Saved at once, since actions/cache saves only at the end of a job
+    # that passed.
+    - if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.plan.outputs.prefix }}
+        key: ${{ steps.plan.outputs.key }}
+    - shell: bash
+      env:
+        PREFIX: ${{ steps.plan.outputs.prefix }}
+      run: echo "$PREFIX/bin" >> "$GITHUB_PATH"

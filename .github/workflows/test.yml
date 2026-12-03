@@ -1,0 +1,75 @@
+name: test
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+# Runs share the caches that clear deletes.
+concurrency:
+  group: test
+  cancel-in-progress: true
+
+jobs:
+  clear:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - run: gh cache delete --all --succeed-on-no-caches --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  cold:
+    needs: clear
+    name: cold ${{ matrix.version }} ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
+        version: [10.3.0, 10.4.0, 10.4.1]
+    steps:
+      - uses: actions/checkout@v7
+      - id: chez
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+      - run: sh test/check.sh ${{ matrix.version }} false
+        env:
+          PREFIX: ${{ steps.chez.outputs.prefix }}
+          MACHINE_TYPE: ${{ steps.chez.outputs.machine-type }}
+          HIT: ${{ steps.chez.outputs.cache-hit }}
+
+  warm:
+    needs: cold
+    name: warm ${{ matrix.version }} ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-26-intel]
+        version: [10.3.0, 10.4.0, 10.4.1]
+    steps:
+      - uses: actions/checkout@v7
+      - id: chez
+        uses: ./
+        with:
+          version: ${{ matrix.version }}
+      - run: sh test/check.sh ${{ matrix.version }} true
+        env:
+          PREFIX: ${{ steps.chez.outputs.prefix }}
+          MACHINE_TYPE: ${{ steps.chez.outputs.machine-type }}
+          HIT: ${{ steps.chez.outputs.cache-hit }}
+
+  default-version:
+    needs: cold
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: chez
+        uses: ./
+      - run: sh test/check.sh 10.4.1 true
+        env:
+          PREFIX: ${{ steps.chez.outputs.prefix }}
+          MACHINE_TYPE: ${{ steps.chez.outputs.machine-type }}
+          HIT: ${{ steps.chez.outputs.cache-hit }}
